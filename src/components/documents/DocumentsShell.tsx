@@ -699,9 +699,16 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
       </aside>
 
       {/* 右侧编辑区域 */}
-      <section className="flex-1 p-4">
+      <section className="relative flex-1 p-4 overflow-hidden">
+        {/* 背景层 */}
+        <div className="absolute inset-0 bg-gradient-to-br from-zinc-50 via-white to-zinc-100" />
+        <div className="absolute inset-0 opacity-30" style={{
+          backgroundImage: `radial-gradient(circle at 20% 50%, rgba(120, 119, 198, 0.1) 0%, transparent 50%),
+                           radial-gradient(circle at 80% 80%, rgba(255, 119, 198, 0.1) 0%, transparent 50%),
+                           radial-gradient(circle at 40% 20%, rgba(99, 102, 241, 0.1) 0%, transparent 50%)`,
+        }} />
         {activeDoc ? (
-          <div className="flex h-full flex-col">
+          <div className="relative flex h-full flex-col z-10">
             <input
               className="mb-3 w-full border-none bg-transparent text-xl font-semibold outline-none placeholder:text-zinc-400"
               placeholder="未命名文档"
@@ -718,7 +725,7 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
                 }
               }}
             />
-            <div className="h-px w-full bg-zinc-100" />
+            <div className="h-px w-full bg-black/7" />
             <div className="mt-2 flex flex-col gap-2 text-xs text-zinc-500">
               <div className="flex items-center justify-between">
                 <span>
@@ -775,14 +782,14 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
                 )}
               </div>
             </div>
-            <div className="mt-3 flex flex-1 min-h-0 overflow-hidden rounded-md bg-zinc-50 text-sm">
+            <div className="mt-3 flex flex-1 min-h-0 overflow-hidden rounded-md text-sm backdrop-blur-md bg-white/70 border border-white/50 shadow-lg">
               <div className="flex flex-1 min-h-0" data-color-mode="light">
                 <MDEditorWrapper value={editorContent} onChange={setEditorContent} />
               </div>
             </div>
           </div>
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-zinc-500">
+          <div className="relative flex h-full flex-col items-center justify-center gap-2 text-sm text-zinc-500 z-10">
             <div className="text-base font-medium text-zinc-700">
               选择左侧的文档，或者新建一个文档开始编辑
             </div>
