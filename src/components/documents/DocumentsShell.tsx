@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { signOut } from "next-auth/react";
-import { Trash2, FileText } from "lucide-react";
+import { Trash2, FileText, Folder, Plus, FolderPlus, Move, Pen, Pencil } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { SiteLogoCompact } from "@/components/SiteLogo";
 
 type DocumentItem = {
@@ -13,6 +14,13 @@ type DocumentItem = {
   updated_at: string;
   content?: string | null;
   tags?: string | null;
+  folder_id?: number | null;
+};
+
+type FolderItem = {
+  id: number;
+  name: string;
+  created_at: string;
 };
 
 type DocumentsShellProps = {
@@ -25,7 +33,9 @@ type DocumentsShellProps = {
 export function DocumentsShell({ user }: DocumentsShellProps) {
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<DocumentItem[]>([]);
+  const [folders, setFolders] = useState<FolderItem[]>([]);
   const [creating, setCreating] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [editorTitle, setEditorTitle] = useState("");
   const [editorContent, setEditorContent] = useState("");
@@ -41,6 +51,21 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
   >(null);
   const [showUndo, setShowUndo] = useState(false);
   const undoTimerRef = useRef<number | null>(null);
+  const [folderToDelete, setFolderToDelete] = useState<FolderItem | null>(null);
+  const [showCreateFolderDialog, setShowCreateFolderDialog] = useState(false);
+  const [newFolderNameInput, setNewFolderNameInput] = useState("");
+  const [showMoveDialog, setShowMoveDialog] = useState(false);
+  const [docToMove, setDocToMove] = useState<DocumentItem | null>(null);
+  const [showRenameFolderDialog, setShowRenameFolderDialog] = useState(false);
+  const [folderToRename, setFolderToRename] = useState<FolderItem | null>(null);
+  const [renameFolderNameInput, setRenameFolderNameInput] = useState("");
+
+  // 侧栏宽度状态（始终从默认值开始，避免 hydration 错误）
+  const [sidebarWidth, setSidebarWidth] = useState(256);
+  const [isResizing, setIsResizing] = useState(false);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const resizeStartX = useRef<number>(0);
+  const resizeStartWidth = useRef<number>(256);
 
   const activeDoc = items.find((d) => d.id === activeId) ?? null;
   const userInitial = (user?.username || "U").charAt(0).toUpperCase();
@@ -59,9 +84,71 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
     setLoading(false);
   }
 
+  async function fetchFolders() {
+    const res = await fetch("/api/folders");
+    if (res.ok) {
+      const data = await res.json();
+      setFolders(data.items || []);
+    }
+  }
+
   useEffect(() => {
     fetchDocs();
+    fetchFolders();
   }, []);
+
+  // 客户端挂载后从 localStorage 读取侧栏宽度（避免 hydration 错误）
+  useEffect(() => {
+    const saved = localStorage.getItem("sidebarWidth");
+    if (saved) {
+      const width = parseInt(saved, 10);
+      if (!isNaN(width) && width >= 200 && width <= 500) {
+        setSidebarWidth(width);
+        resizeStartWidth.current = width;
+      }
+    }
+  }, []); // 只在挂载时执行一次
+
+  // 保存侧栏宽度到 localStorage
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      localStorage.setItem("sidebarWidth", sidebarWidth.toString());
+    }
+  }, [sidebarWidth]);
+
+  // 拖拽调整宽度
+  useEffect(() => {
+    if (!isResizing) return;
+
+    function handleMouseMove(e: MouseEvent) {
+      const diff = e.clientX - resizeStartX.current;
+      const newWidth = Math.max(200, Math.min(500, resizeStartWidth.current + diff));
+      setSidebarWidth(newWidth);
+    }
+
+    function handleMouseUp() {
+      setIsResizing(false);
+    }
+
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [isResizing]);
+
+  function handleResizeStart(e: React.MouseEvent) {
+    e.preventDefault();
+    setIsResizing(true);
+    resizeStartX.current = e.clientX;
+    resizeStartWidth.current = sidebarWidth;
+  }
 
   // 选中文档后，加载文档内容
   useEffect(() => {
@@ -117,12 +204,12 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
     return () => clearTimeout(handle);
   }, [activeId, editorTitle, editorContent, editorTags]);
 
-  async function handleCreate() {
+  async function handleCreate(folderId: number | null = null) {
     setCreating(true);
     const res = await fetch("/api/documents", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "未命名文档" }),
+      body: JSON.stringify({ title: "未命名文档", folder_id: folderId }),
     });
     if (res.ok) {
       const doc = (await res.json()) as DocumentItem;
@@ -134,6 +221,93 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
       setEditorTags(doc.tags ?? "");
     }
     setCreating(false);
+  }
+
+  function handleCreateFolder() {
+    setNewFolderNameInput("");
+    setShowCreateFolderDialog(true);
+  }
+
+  async function handleConfirmCreateFolder() {
+    const name = newFolderNameInput.trim();
+    if (!name) {
+      return;
+    }
+    setCreatingFolder(true);
+    const res = await fetch("/api/folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (res.ok) {
+      const folder = (await res.json()) as FolderItem;
+      setFolders((prev) => [...prev, folder]);
+      await fetchFolders(); // 刷新文件夹列表
+      setShowCreateFolderDialog(false);
+      setNewFolderNameInput("");
+    }
+    setCreatingFolder(false);
+  }
+
+  async function handleDeleteFolder() {
+    if (!folderToDelete) return;
+    const res = await fetch(`/api/folders/${folderToDelete.id}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      setFolders((prev) => prev.filter((f) => f.id !== folderToDelete.id));
+      // 如果删除的文件夹中有文档，需要刷新文档列表
+      await fetchDocs();
+    }
+    setFolderToDelete(null);
+  }
+
+  function handleMoveDocument(doc: DocumentItem) {
+    setDocToMove(doc);
+    setShowMoveDialog(true);
+  }
+
+  async function handleConfirmMove(folderId: number | null) {
+    if (!docToMove) return;
+    const res = await fetch(`/api/documents/${docToMove.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder_id: folderId }),
+    });
+    if (res.ok) {
+      // 更新本地状态
+      setItems((prev) =>
+        prev.map((doc) => (doc.id === docToMove.id ? { ...doc, folder_id: folderId } : doc))
+      );
+      setShowMoveDialog(false);
+      setDocToMove(null);
+    }
+  }
+
+  function handleRenameFolder(folder: FolderItem) {
+    setFolderToRename(folder);
+    setRenameFolderNameInput(folder.name);
+    setShowRenameFolderDialog(true);
+  }
+
+  async function handleConfirmRenameFolder() {
+    if (!folderToRename || !renameFolderNameInput.trim()) {
+      return;
+    }
+    const res = await fetch(`/api/folders/${folderToRename.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: renameFolderNameInput.trim() }),
+    });
+    if (res.ok) {
+      const updatedFolder = (await res.json()) as FolderItem;
+      setFolders((prev) =>
+        prev.map((f) => (f.id === updatedFolder.id ? updatedFolder : f))
+      );
+      setShowRenameFolderDialog(false);
+      setFolderToRename(null);
+      setRenameFolderNameInput("");
+    }
   }
 
   async function handleDelete(id: number) {
@@ -276,65 +450,220 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
   return (
     <div className="flex h-full gap-0">
       {/* 左侧文档侧栏 */}
-      <aside className="flex w-64 flex-col border-r bg-white p-3">
+      <aside
+        ref={sidebarRef}
+        className="flex flex-col border-r bg-white p-3 relative"
+        style={{ width: `${sidebarWidth}px`, minWidth: "200px", maxWidth: "500px" }}
+      >
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="mb-3 flex items-center justify-between">
             <SiteLogoCompact />
-            <Button size="sm" className="h-7 px-2 text-xs" onClick={handleCreate} disabled={creating}>
-              {creating ? "创建中…" : "新建"}
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 p-0 border border-zinc-200"
+                onClick={handleCreateFolder}
+                disabled={creatingFolder}
+                title="新建文件夹"
+              >
+                <FolderPlus className="h-4 w-4" />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 p-0 border border-zinc-200"
+                onClick={() => handleCreate(null)}
+                disabled={creating}
+                title="新建文档"
+              >
+                <Pen className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
 
           {loading ? (
             <div className="text-xs text-zinc-500">加载中…</div>
-          ) : items.length === 0 ? (
+          ) : items.length === 0 && folders.length === 0 ? (
             <div className="rounded-md bg-zinc-50 p-3 text-xs text-zinc-500">
               还没有文档，点击右上角「新建」开始。
             </div>
           ) : (
-            <div className="flex-1 space-y-1 overflow-auto pr-1 text-sm">
-              {items.map((doc) => {
-                const active = doc.id === activeDoc?.id;
+            <div className="flex-1 space-y-2 overflow-auto pr-1 text-sm">
+              {/* 未分类文档 */}
+              {(() => {
+                const uncategorizedDocs = items.filter((doc) => doc.folder_id === null || doc.folder_id === undefined);
+                if (uncategorizedDocs.length > 0) {
+                  return (
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1 px-1 py-0.5 text-[11px] font-medium text-zinc-500">
+                        <Folder className="h-3 w-3" />
+                        <span>未分类</span>
+                      </div>
+                      {uncategorizedDocs.map((doc) => {
+                        const active = doc.id === activeDoc?.id;
+                        return (
+                          <div
+                            key={doc.id}
+                            className={`group flex w-full items-center gap-1 rounded-md px-1 py-1 text-xs transition ${
+                              active
+                                ? "bg-zinc-900 text-zinc-50"
+                                : "text-zinc-700 hover:bg-zinc-100"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setActiveId(doc.id)}
+                              className="flex flex-1 min-w-0 items-center gap-2 text-left"
+                            >
+                              <span
+                                className={`flex h-6 w-6 items-center justify-center rounded-md ${
+                                  active
+                                    ? "bg-zinc-50/10 text-zinc-300"
+                                    : "bg-zinc-900/5 text-zinc-500 group-hover:bg-zinc-900/10 group-hover:text-zinc-600"
+                                }`}
+                              >
+                                <FileText className="h-3.5 w-3.5" />
+                              </span>
+                              <span className="block flex-1 min-w-0 truncate text-[13px] font-medium">
+                                {doc.title || "未命名文档"}
+                              </span>
+                            </button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              className={`invisible h-6 w-6 flex-shrink-0 group-hover:visible ${
+                                active
+                                  ? "!text-zinc-50 hover:bg-zinc-700 hover:!text-zinc-50 focus-visible:!text-zinc-50"
+                                  : "text-zinc-500 hover:bg-zinc-200 hover:text-zinc-600"
+                              }`}
+                              onClick={() => handleMoveDocument(doc)}
+                              title="移动文档"
+                            >
+                              <Move className="h-3 w-3" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              className={`invisible h-6 w-6 flex-shrink-0 group-hover:visible ${
+                                active
+                                  ? "!text-zinc-50 hover:bg-zinc-700 hover:!text-red-400 focus-visible:!text-zinc-50"
+                                  : "text-zinc-500 hover:bg-zinc-200 hover:text-red-500"
+                              }`}
+                              onClick={() => handleDelete(doc.id)}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
+              {/* 文件夹列表 */}
+              {folders.map((folder) => {
+                const folderDocs = items.filter((doc) => doc.folder_id === folder.id);
                 return (
-                  <div
-                    key={doc.id}
-                    className={`group flex w-full items-center gap-1 rounded-md px-1 py-1 text-xs transition ${
-                      active
-                        ? "bg-zinc-900 text-zinc-50"
-                        : "text-zinc-700 hover:bg-zinc-100"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setActiveId(doc.id)}
-                      className="flex flex-1 min-w-0 items-center gap-2 text-left"
-                    >
-                      <span
-                        className={`flex h-6 w-6 items-center justify-center rounded-md ${
-                          active
-                            ? "bg-zinc-50/10 text-zinc-300"
-                            : "bg-zinc-900/5 text-zinc-500 group-hover:bg-zinc-900/10 group-hover:text-zinc-600"
-                        }`}
+                  <div key={folder.id} className="space-y-1">
+                    <div className="group flex items-center gap-1 px-1 py-0.5 text-[11px] font-medium text-zinc-500">
+                      <Folder className="h-3 w-3" />
+                      <span className="flex-1 truncate">{folder.name}</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="invisible h-5 w-5 p-0 group-hover:visible text-zinc-400 hover:text-zinc-600"
+                        onClick={() => handleCreate(folder.id)}
+                        disabled={creating}
+                        title="在此文件夹内新建文档"
                       >
-                        <FileText className="h-3.5 w-3.5" />
-                      </span>
-                      <span className="block flex-1 min-w-0 truncate text-[13px] font-medium">
-                        {doc.title || "未命名文档"}
-                      </span>
-                    </button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className={`invisible h-6 w-6 flex-shrink-0 group-hover:visible ${
-                        active
-                          ? "!text-zinc-50 hover:bg-zinc-700 hover:!text-zinc-50 focus-visible:!text-zinc-50"
-                          : "text-zinc-500 hover:bg-zinc-200 hover:text-zinc-600"
-                      }`}
-                      onClick={() => handleDelete(doc.id)}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
+                        <Plus className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="invisible h-5 w-5 p-0 group-hover:visible text-zinc-400 hover:text-zinc-600"
+                        onClick={() => handleRenameFolder(folder)}
+                        title="重命名文件夹"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="invisible h-5 w-5 p-0 group-hover:visible text-zinc-400 hover:text-red-500"
+                        onClick={() => setFolderToDelete(folder)}
+                        title="删除文件夹"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                    {folderDocs.map((doc) => {
+                      const active = doc.id === activeDoc?.id;
+                      return (
+                        <div
+                          key={doc.id}
+                          className={`group flex w-full items-center gap-1 rounded-md px-1 py-1 text-xs transition ${
+                            active
+                              ? "bg-zinc-900 text-zinc-50"
+                              : "text-zinc-700 hover:bg-zinc-100"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setActiveId(doc.id)}
+                            className="flex flex-1 min-w-0 items-center gap-2 text-left"
+                          >
+                            <span
+                              className={`flex h-6 w-6 items-center justify-center rounded-md ${
+                                active
+                                  ? "bg-zinc-50/10 text-zinc-300"
+                                  : "bg-zinc-900/5 text-zinc-500 group-hover:bg-zinc-900/10 group-hover:text-zinc-600"
+                              }`}
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                            </span>
+                            <span className="block flex-1 min-w-0 truncate text-[13px] font-medium">
+                              {doc.title || "未命名文档"}
+                            </span>
+                          </button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            className={`invisible h-6 w-6 flex-shrink-0 group-hover:visible ${
+                              active
+                                ? "!text-zinc-50 hover:bg-zinc-700 hover:!text-zinc-50 focus-visible:!text-zinc-50"
+                                : "text-zinc-500 hover:bg-zinc-200 hover:text-zinc-600"
+                            }`}
+                            onClick={() => handleMoveDocument(doc)}
+                            title="移动文档"
+                          >
+                            <Move className="h-3 w-3" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            className={`invisible h-6 w-6 flex-shrink-0 group-hover:visible ${
+                              active
+                                ? "!text-zinc-50 hover:bg-zinc-700 hover:!text-red-400 focus-visible:!text-zinc-50"
+                                : "text-zinc-500 hover:bg-zinc-200 hover:text-red-500"
+                            }`}
+                            onClick={() => handleDelete(doc.id)}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
@@ -362,6 +691,11 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
             </Button>
           </div>
         </div>
+        {/* 拖拽手柄 */}
+        <div
+          className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-zinc-300 transition-colors"
+          onMouseDown={handleResizeStart}
+        />
       </aside>
 
       {/* 右侧编辑区域 */}
@@ -466,6 +800,176 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
           >
             撤销
           </Button>
+        </div>
+      )}
+
+      {/* 文件夹删除确认对话框 */}
+      {folderToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+            <h3 className="mb-4 text-lg font-semibold text-zinc-900">确认删除文件夹</h3>
+            <p className="mb-6 text-sm text-zinc-600">
+              确定要删除文件夹「<span className="font-medium">{folderToDelete.name}</span>」吗？
+              <br />
+              文件夹内的文档将移动到「未分类」。
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setFolderToDelete(null)}>
+                取消
+              </Button>
+              <Button variant="destructive" onClick={handleDeleteFolder}>
+                删除
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 创建文件夹对话框 */}
+      {showCreateFolderDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+            <h3 className="mb-4 text-lg font-semibold text-zinc-900">新建文件夹</h3>
+            <div className="mb-6">
+              <Input
+                type="text"
+                placeholder="输入文件夹名称"
+                value={newFolderNameInput}
+                onChange={(e) => setNewFolderNameInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && newFolderNameInput.trim()) {
+                    handleConfirmCreateFolder();
+                  } else if (e.key === "Escape") {
+                    setShowCreateFolderDialog(false);
+                    setNewFolderNameInput("");
+                  }
+                }}
+                autoFocus
+                className="w-full"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setShowCreateFolderDialog(false);
+                  setNewFolderNameInput("");
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                onClick={handleConfirmCreateFolder}
+                disabled={!newFolderNameInput.trim() || creatingFolder}
+              >
+                {creatingFolder ? "创建中..." : "创建"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 移动文档对话框 */}
+      {showMoveDialog && docToMove && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+            <h3 className="mb-4 text-lg font-semibold text-zinc-900">移动文档</h3>
+            <p className="mb-4 text-sm text-zinc-600">
+              选择要将「<span className="font-medium">{docToMove.title || "未命名文档"}</span>」移动到的文件夹：
+            </p>
+            <div className="mb-6 max-h-64 space-y-1 overflow-y-auto">
+              {/* 未分类选项 */}
+              <button
+                type="button"
+                onClick={() => handleConfirmMove(null)}
+                className={`w-full rounded-md px-3 py-2 text-left text-sm transition ${
+                  docToMove.folder_id === null || docToMove.folder_id === undefined
+                    ? "bg-zinc-100 text-zinc-900"
+                    : "text-zinc-700 hover:bg-zinc-50"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <Folder className="h-4 w-4" />
+                  <span>未分类</span>
+                </div>
+              </button>
+              {/* 文件夹列表 */}
+              {folders.map((folder) => (
+                <button
+                  key={folder.id}
+                  type="button"
+                  onClick={() => handleConfirmMove(folder.id)}
+                  className={`w-full rounded-md px-3 py-2 text-left text-sm transition ${
+                    docToMove.folder_id === folder.id
+                      ? "bg-zinc-100 text-zinc-900"
+                      : "text-zinc-700 hover:bg-zinc-50"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Folder className="h-4 w-4" />
+                    <span>{folder.name}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setShowMoveDialog(false);
+                  setDocToMove(null);
+                }}
+              >
+                取消
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 重命名文件夹对话框 */}
+      {showRenameFolderDialog && folderToRename && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+            <h3 className="mb-4 text-lg font-semibold text-zinc-900">重命名文件夹</h3>
+            <div className="mb-6">
+              <Input
+                type="text"
+                placeholder="输入文件夹名称"
+                value={renameFolderNameInput}
+                onChange={(e) => setRenameFolderNameInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && renameFolderNameInput.trim()) {
+                    handleConfirmRenameFolder();
+                  } else if (e.key === "Escape") {
+                    setShowRenameFolderDialog(false);
+                    setFolderToRename(null);
+                    setRenameFolderNameInput("");
+                  }
+                }}
+                autoFocus
+                className="w-full"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setShowRenameFolderDialog(false);
+                  setFolderToRename(null);
+                  setRenameFolderNameInput("");
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                onClick={handleConfirmRenameFolder}
+                disabled={!renameFolderNameInput.trim()}
+              >
+                确定
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </div>

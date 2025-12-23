@@ -41,8 +41,9 @@ export async function PUT(
   const title: string | undefined = body.title;
   const content: string | undefined = body.content;
   const tags: string | undefined = body.tags;
+  const folder_id: number | null | undefined = body.folder_id !== undefined ? (body.folder_id === null ? null : Number(body.folder_id)) : undefined;
 
-  await updateDocument(userId, docId, { title, content, tags });
+  await updateDocument(userId, docId, { title, content, tags, folder_id });
 
   return NextResponse.json({ ok: true });
 }

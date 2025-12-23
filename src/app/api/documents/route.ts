@@ -19,9 +19,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "未登录" }, { status: 401 });
   }
   const userId = Number((session as any).user.id);
-  const { title, content } = await req.json();
+  const { title, content, folder_id } = await req.json();
   const safeTitle = (title || "").trim() || "未命名文档";
-  const doc = await createDocument(userId, safeTitle, content ?? "");
+  const folderId = folder_id !== undefined ? (folder_id === null ? null : Number(folder_id)) : null;
+  const doc = await createDocument(userId, safeTitle, content ?? "", "", folderId);
   return NextResponse.json(doc, { status: 201 });
 }
 

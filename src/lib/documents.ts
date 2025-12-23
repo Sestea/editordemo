@@ -8,6 +8,7 @@ export type DocumentItem = {
   created_at: string;
   updated_at: string;
   tags?: string | null;
+  folder_id?: number | null;
 };
 
 // 确保数据库表结构已初始化（只初始化一次）
@@ -19,9 +20,19 @@ async function ensureDBInitialized() {
   }
 }
 
-export async function listDocuments(userId: number): Promise<DocumentItem[]> {
+export async function listDocuments(userId: number, folderId?: number | null): Promise<DocumentItem[]> {
   await ensureDBInitialized();
   const db = await getDB();
+  if (folderId !== undefined) {
+    // 如果指定了 folderId，查询该文件夹下的文档
+    // folderId 为 null 时查询未分类文档
+    return db.all<DocumentItem[]>(
+      "SELECT * FROM documents WHERE user_id = ? AND folder_id IS ? ORDER BY updated_at DESC",
+      userId,
+      folderId === null ? null : folderId
+    );
+  }
+  // 查询所有文档
   return db.all<DocumentItem[]>("SELECT * FROM documents WHERE user_id = ? ORDER BY updated_at DESC", userId);
 }
 
@@ -30,16 +41,18 @@ export async function createDocument(
   title: string,
   content: string = "",
   tags: string = "",
+  folderId: number | null = null,
 ): Promise<DocumentItem> {
   await ensureDBInitialized();
   const db = await getDB();
   const now = new Date().toISOString();
   const result = await db.run(
-    "INSERT INTO documents (user_id, title, content, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO documents (user_id, title, content, tags, folder_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     userId,
     title,
     content,
     tags || "",
+    folderId,
     now,
     now,
   );
@@ -63,7 +76,7 @@ export async function getDocumentById(userId: number, id: number): Promise<Docum
 export async function updateDocument(
   userId: number,
   id: number,
-  fields: { title?: string; content?: string; tags?: string },
+  fields: { title?: string; content?: string; tags?: string; folder_id?: number | null },
 ) {
   await ensureDBInitialized();
   const db = await getDB();
@@ -82,6 +95,10 @@ export async function updateDocument(
   if (fields.tags !== undefined) {
     sets.push("tags = ?");
     params.push(fields.tags);
+  }
+  if (fields.folder_id !== undefined) {
+    sets.push("folder_id = ?");
+    params.push(fields.folder_id);
   }
 
   if (sets.length === 0) return;

@@ -37,13 +37,29 @@ export async function initDB() {
     );
   `);
 
+  // 创建 folders 表
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS folders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+  `);
+
   // 为已存在的 documents 表增加 tags 字段（兼容旧版本）
-  // SQLite 的 ALTER TABLE ADD COLUMN 如果列已存在会失败，所以用 try-catch
   try {
     await db.exec(`ALTER TABLE documents ADD COLUMN tags TEXT DEFAULT ''`);
   } catch (e: any) {
-    // 如果列已存在（SQLITE_ERROR: duplicate column name），忽略错误
-    // 其他错误也忽略，因为可能表还不存在
+    // 如果列已存在，忽略错误
+  }
+
+  // 为已存在的 documents 表增加 folder_id 字段（兼容旧版本）
+  try {
+    await db.exec(`ALTER TABLE documents ADD COLUMN folder_id INTEGER DEFAULT NULL`);
+  } catch (e: any) {
+    // 如果列已存在，忽略错误
   }
 }
 
