@@ -1,22 +1,15 @@
-import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { auth } from "@/auth";
 import { DocumentsShell } from "@/components/documents/DocumentsShell";
 
 export default async function Home() {
-  let session = null;
+  const session = await auth();
 
-  try {
-    session = await getServerSession(authOptions as any);
-  } catch (error) {
-    console.error("getServerSession error, treat as no session", error);
-  }
-
-  if (!session) {
+  if (!session?.user) {
     redirect("/login");
   }
 
-  const user = (session as any).user as { id: string; username?: string };
+  const user = session.user as { id: string; username?: string };
 
   return (
     <div className="flex min-h-screen">

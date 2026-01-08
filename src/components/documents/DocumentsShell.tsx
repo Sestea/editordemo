@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { signOut } from "next-auth/react";
 import { Trash2, FileText, Folder, Plus, FolderPlus, Move, Pen, Pencil } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -70,32 +70,43 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
   const activeDoc = items.find((d) => d.id === activeId) ?? null;
   const userInitial = (user?.username || "U").charAt(0).toUpperCase();
 
-  async function fetchDocs() {
+  const fetchDocs = useCallback(async () => {
     setLoading(true);
-    const res = await fetch("/api/documents");
-    if (res.ok) {
-      const data = await res.json();
-      const list = data.items || [];
-      setItems(list);
-      if (list.length > 0 && !activeId) {
-        setActiveId(list[0].id);
+    try {
+      const res = await fetch("/api/documents");
+      if (res.ok) {
+        const data = await res.json();
+        const list = data.items || [];
+        setItems(list);
+        // 只在初始加载且没有选中文档时才自动选择第一个
+        if (list.length > 0) {
+          setActiveId(prev => prev || list[0].id);
+        }
       }
+    } catch (error) {
+      console.error("Failed to fetch documents:", error);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  }
+  }, []);
 
-  async function fetchFolders() {
-    const res = await fetch("/api/folders");
-    if (res.ok) {
-      const data = await res.json();
-      setFolders(data.items || []);
+  const fetchFolders = useCallback(async () => {
+    try {
+      const res = await fetch("/api/folders");
+      if (res.ok) {
+        const data = await res.json();
+        setFolders(data.items || []);
+      }
+    } catch (error) {
+      console.error("Failed to fetch folders:", error);
     }
-  }
+  }, []);
 
   useEffect(() => {
     fetchDocs();
     fetchFolders();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // 只在挂载时执行一次
 
   // 客户端挂载后从 localStorage 读取侧栏宽度（避免 hydration 错误）
   useEffect(() => {
@@ -242,7 +253,6 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
     if (res.ok) {
       const folder = (await res.json()) as FolderItem;
       setFolders((prev) => [...prev, folder]);
-      await fetchFolders(); // 刷新文件夹列表
       setShowCreateFolderDialog(false);
       setNewFolderNameInput("");
     }
@@ -255,9 +265,10 @@ export function DocumentsShell({ user }: DocumentsShellProps) {
       method: "DELETE",
     });
     if (res.ok) {
-      setFolders((prev) => prev.filter((f) => f.id !== folderToDelete.id));
-      // 如果删除的文件夹中有文档，需要刷新文档列表
-      await fetchDocs();
+      const deletedFolderId = folderToDelete.id;
+      setFolders((prev) => prev.filter((f) => f.id !== deletedFolderId));
+      // 移除该文件夹下的文档
+      setItems((prev) => prev.filter((doc) => doc.folder_id !== deletedFolderId));
     }
     setFolderToDelete(null);
   }

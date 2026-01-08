@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { auth } from "@/auth";
 import { deleteDocument, getDocumentById, updateDocument } from "@/lib/documents";
 
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions as any);
-  const user = (session as any)?.user;
-  if (!user || !user.id) {
+  const session = await auth();
+  const user = session?.user;
+  if (!user?.id) {
     return NextResponse.json({ error: "未登录" }, { status: 401 });
   }
-  const userId = Number(user.id);
+  const userId = Number((user as any).id);
   const { id } = await params;
   const docId = Number(id);
 
@@ -28,12 +27,12 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions as any);
-  const user = (session as any)?.user;
-  if (!user || !user.id) {
+  const session = await auth();
+  const user = session?.user;
+  if (!user?.id) {
     return NextResponse.json({ error: "未登录" }, { status: 401 });
   }
-  const userId = Number(user.id);
+  const userId = Number((user as any).id);
   const { id } = await params;
   const docId = Number(id);
 
@@ -52,12 +51,12 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions as any);
-  const user = (session as any)?.user;
-  if (!user || !user.id) {
+  const session = await auth();
+  const user = session?.user;
+  if (!user?.id) {
     return NextResponse.json({ error: "未登录" }, { status: 401 });
   }
-  const userId = Number(user.id);
+  const userId = Number((user as any).id);
   const { id } = await params;
   const docId = Number(id);
 

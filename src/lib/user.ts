@@ -1,30 +1,36 @@
 import { getDB, initDB } from './db';
 import bcrypt from 'bcrypt';
 
+export type User = {
+  id: number;
+  username: string;
+  password: string;
+};
+
 // 确保数据库表结构已初始化（只初始化一次）
 let dbInitialized = false;
-async function ensureDBInitialized() {
+function ensureDBInitialized() {
   if (!dbInitialized) {
-    await initDB();
+    initDB();
     dbInitialized = true;
   }
 }
 
 export async function createUser(username: string, password: string): Promise<void> {
-  await ensureDBInitialized();
-  const db = await getDB();
+  ensureDBInitialized();
+  const db = getDB();
   const hash = await bcrypt.hash(password, 10);
-  await db.run('INSERT INTO users (username, password) VALUES (?, ?)', username, hash);
+  db.prepare('INSERT INTO users (username, password) VALUES (?, ?)').run(username, hash);
 }
 
-export async function findUser(username: string) {
-  await ensureDBInitialized();
-  const db = await getDB();
-  return db.get('SELECT * FROM users WHERE username = ?', username);
+export async function findUser(username: string): Promise<User | undefined> {
+  ensureDBInitialized();
+  const db = getDB();
+  return db.prepare('SELECT * FROM users WHERE username = ?').get(username) as User | undefined;
 }
 
-export async function validateUser(username: string, password: string) {
-  await ensureDBInitialized();
+export async function validateUser(username: string, password: string): Promise<User | null> {
+  ensureDBInitialized();
   const user = await findUser(username);
   if (!user) return null;
   const valid = await bcrypt.compare(password, user.password);
